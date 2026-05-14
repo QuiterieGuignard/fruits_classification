@@ -1,0 +1,7 @@
+venv/
+pas rendre/
+__pycache__/
+*.pyc
+
+# Modele CNN trop lourd pour GitHub (98 MB)
+outputs_classification/cnn_best.pt

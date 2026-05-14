@@ -1,0 +1,668 @@
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{hyperref}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{array}
+\usepackage{parskip}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{setspace}
+
+\geometry{
+    top=2.5cm,
+    bottom=2.5cm,
+    left=2.5cm,
+    right=2.5cm
+}
+
+\onehalfspacing
+
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{Applications du Deep Learning}
+\lhead{Classification de Fruits et Détection de Maturité}
+\rfoot{\thepage}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!60!black,
+    citecolor=blue!60!black,
+    urlcolor=blue!60!black
+}
+
+\lstset{
+    basicstyle=\ttfamily\small,
+    backgroundcolor=\color{gray!10},
+    frame=single,
+    breaklines=true,
+    columns=fullflexible
+}
+
+\title{
+    \vspace{-1cm}
+    \Large \textbf{Rapport de Projet}\\[0.5em]
+    \large Classification de Fruits et Détection de Maturité\\par Deep Learning
+}
+\author{}
+\date{2025--2026}
+
+\begin{document}
+
+\maketitle
+\thispagestyle{empty}
+
+\begin{center}
+\textbf{Cours :} Applications du Deep Learning\\[0.3em]
+\textbf{Sujet :} Classification d'images de fruits et détection de la maturité des bananes\\[0.3em]
+\textbf{Dataset :} Construit et agrégé à partir de sources multiples
+\end{center}
+
+\vspace{1cm}
+\tableofcontents
+\newpage
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Introduction}
+% ─────────────────────────────────────────────────────────────────────────────
+
+Ce projet s'inscrit dans un contexte de vision par ordinateur appliquée à l'agroalimentaire. L'idée de départ était simple : est-il possible d'identifier automatiquement un fruit à partir d'une photo ? Et plus précisément, peut-on aller au-delà de la simple identification et déterminer si ce fruit est encore consommable ?
+
+Le projet s'articule en deux parties qui s'enchaînent naturellement. La \textbf{première partie} porte sur la classification multi-classes de trois fruits --- banane, fraise et tomate --- en comparant des approches de Machine Learning classique et de Deep Learning. Les résultats obtenus nous ont amenés à nous interroger sur la possibilité de pousser l'analyse plus loin : non plus \og quel fruit est-ce ? \fg{} mais \og est-ce que ce fruit est encore bon ? \fg{} C'est l'objet de la \textbf{deuxième partie}, centrée sur la détection de la maturité des bananes, qui mobilise une approche Deep Learning plus originale --- un Variational Autoencoder (VAE) utilisé comme détecteur d'anomalies.
+
+Ce projet présente plusieurs originalités par rapport à des travaux classiques de classification d'images :
+\begin{itemize}
+    \item Le dataset a été construit manuellement par agrégation de sources multiples, incluant du scraping web ;
+    \item La deuxième partie adopte un paradigme non supervisé (le VAE n'a jamais vu d'image de banane abîmée à l'entraînement) ;
+    \item Une analyse d'interprétabilité (Grad-CAM) a été conduite pour comprendre sur quelles régions de l'image le réseau fonde ses décisions.
+\end{itemize}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Partie I --- Classification de Fruits}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\subsection{Dataset et prétraitement}
+
+\subsubsection{Constitution du dataset}
+
+Le dataset utilisé pour la classification est composé de \textbf{6\,000 images réparties en trois classes équilibrées} : banane (2\,000), fraise (2\,000) et tomate (2\,000). Les images proviennent d'un dataset public de fruits et légumes, réorganisé pour notre tâche. La parfaite équité entre classes évite d'avoir à gérer un déséquilibre de classes, problème fréquent dans les projets de vision réels.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{outputs_classification/fig_dataset_exemples.png}
+    \caption{Six exemples par classe. Les trois fruits présentent des caractéristiques visuelles assez distinctes : couleur (jaune/rouge/rouge), forme (allongée/ronde/ronde), texture de surface.}
+    \label{fig:dataset_exemples}
+\end{figure}
+
+\subsubsection{Découpage train / val / test}
+
+Le découpage est \textbf{stratifié 70\,\% / 15\,\% / 15\,\%}, soit 4\,200 images d'entraînement, 900 de validation et 900 de test. La stratification garantit que chaque ensemble contient exactement un tiers d'images de chaque classe. Ce découpage est identique pour les trois modèles, ce qui rend les comparaisons de performances équitables.
+
+\subsubsection{Prétraitement et data augmentation}
+
+Toutes les images sont redimensionnées à \textbf{224$\times$224 pixels}, taille standard pour les architectures CNN héritées d'ImageNet. Les images sont normalisées avec les statistiques ImageNet ($\mu = [0.485, 0.456, 0.406]$, $\sigma = [0.229, 0.224, 0.225]$).
+
+Sur le train set uniquement, les augmentations suivantes sont appliquées :
+\begin{itemize}
+    \item Retournement horizontal aléatoire ($p = 0{,}5$) : une banane retournée reste une banane.
+    \item Rotation aléatoire ($\pm 15°$) : simule des photos prises avec un léger angle.
+    \item ColorJitter (luminosité, contraste, saturation, teinte) : robustesse aux conditions d'éclairage.
+\end{itemize}
+
+Ces augmentations n'ont pas été appliquées à la validation et au test, qui doivent mesurer les performances réelles du modèle sans transformation artificielle.
+
+Pour le \textbf{Random Forest}, les images sont redimensionnées à \textbf{32$\times$32} et leurs pixels aplatis en vecteur (3\,072 features par image), une réduction de dimensionnalité nécessaire car les forêts aléatoires ne traitent pas nativement des images en 2D.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Baseline : Random Forest sur pixels bruts}
+
+\subsubsection{Modèle}
+
+Avant de passer aux réseaux de neurones, on entraîne un \textbf{Random Forest} sur les pixels bruts des images redimensionnées à 32$\times$32. Ce choix délibérément simple vise deux objectifs : établir une performance de référence et évaluer la difficulté intrinsèque du problème.
+
+Le modèle consiste en 200 arbres de décision, entraînés avec la méthode bagging (sous-ensembles aléatoires des données et des features à chaque nœud). Un \texttt{StandardScaler} est appliqué en amont. La forêt est entraînée en parallèle sur toutes les CPU disponibles.
+
+\subsubsection{Résultats}
+
+\begin{table}[H]
+    \centering
+    \begin{tabular}{lc}
+        \toprule
+        \textbf{Ensemble} & \textbf{Accuracy} \\
+        \midrule
+        Train      & 97{,}36\,\% \\
+        Validation & 97{,}56\,\% \\
+        \textbf{Test} & \textbf{96{,}89\,\%} \\
+        \bottomrule
+    \end{tabular}
+    \caption{Performances du Random Forest sur les trois ensembles.}
+    \label{tab:rf_results}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.6\textwidth]{outputs_classification/rf_confusion_matrix.png}
+    \caption{Matrice de confusion du Random Forest sur le test set. Les trois classes sont bien séparées. Les rares erreurs concernent surtout la confusion fraise/tomate, deux fruits rouges ronds.}
+    \label{fig:rf_cm}
+\end{figure}
+
+Un résultat de \textbf{96{,}89\,\%} en test avec un simple Random Forest sur des pixels bruts 32$\times$32 est déjà très honorable. Cela indique que les trois fruits sont visuellement suffisamment distincts pour être séparés par un classifieur peu sophistiqué. L'écart train/test est minime ($\approx$0{,}5 point), signe que le modèle ne sur-apprend pas malgré les 3\,072 features.
+
+La principale limite de cette approche est qu'elle traite chaque pixel comme une feature indépendante, sans exploiter la structure spatiale de l'image --- ce que les CNN font naturellement.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{CNN entraîné from scratch}
+
+\subsubsection{Architecture}
+
+Le CNN simple est composé de \textbf{trois blocs convolutifs} suivis d'un \textbf{classifieur MLP} :
+
+\begin{lstlisting}
+Entree : 3 x 224 x 224
+  Bloc 1 : Conv(3->32, 3x3) + BatchNorm + ReLU + MaxPool(2) -> 32 x 112 x 112
+  Bloc 2 : Conv(32->64, 3x3) + BatchNorm + ReLU + MaxPool(2) -> 64 x 56 x 56
+  Bloc 3 : Conv(64->128, 3x3) + BatchNorm + ReLU + MaxPool(2) -> 128 x 28 x 28
+  Flatten -> 100 352
+  FC(100352 -> 256) + ReLU + Dropout(0.5) + FC(256 -> 3)
+\end{lstlisting}
+
+Ce choix architectural est intentionnellement modeste : on double le nombre de filtres à chaque bloc (32 $\to$ 64 $\to$ 128) tout en réduisant la résolution spatiale de moitié à chaque MaxPool. Le \textbf{BatchNorm} après chaque convolution stabilise l'entraînement et joue un rôle de régularisation. Le \textbf{Dropout(0{,}5)} dans le classifieur est la principale défense contre le sur-apprentissage.
+
+Au total, ce modèle comporte environ \textbf{26 millions de paramètres}.
+
+\subsubsection{Entraînement}
+
+L'optimiseur utilisé est \textbf{Adam} avec un taux d'apprentissage de $10^{-3}$. La \textbf{Cross-Entropy Loss} est utilisée comme fonction de coût. Un \textbf{early stopping} avec patience = 5 interrompt l'entraînement si la val accuracy ne s'améliore pas pendant 5 époques consécutives.
+
+\subsubsection{Résultats}
+
+\begin{table}[H]
+    \centering
+    \begin{tabular}{lc}
+        \toprule
+        \textbf{Ensemble} & \textbf{Accuracy} \\
+        \midrule
+        Train      & 94{,}90\,\% \\
+        Validation & 96{,}22\,\% \\
+        \textbf{Test} & \textbf{94{,}11\,\%} \\
+        \bottomrule
+    \end{tabular}
+    \caption{Performances du CNN Simple sur les trois ensembles.}
+    \label{tab:cnn_results}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{outputs_classification/cnn_training_curves.png}
+    \caption{Courbes de loss et d'accuracy du CNN. La convergence est régulière ; l'early stopping a interrompu l'entraînement avant le nombre d'époques maximum.}
+    \label{fig:cnn_curves}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.6\textwidth]{outputs_classification/cnn_confusion_matrix.png}
+    \caption{Matrice de confusion du CNN Simple. Les erreurs se concentrent sur la classe fraise, souvent confondue avec la tomate (même couleur rouge, même forme arrondie).}
+    \label{fig:cnn_cm}
+\end{figure}
+
+Le CNN obtient \textbf{94{,}11\,\%} en test, soit 2{,}8 points de moins que le Random Forest. Le CNN est entraîné depuis zéro sur un dataset relativement petit (4\,200 images), ce qui ne lui laisse pas toujours le temps d'apprendre des features généralisables. L'analyse des courbes montre que la val accuracy stagne rapidement autour de 96\,\%, signe d'un léger sur-apprentissage que le Dropout ne compense pas entièrement.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Transfer Learning : ResNet18 fine-tuné}
+
+\subsubsection{Principe du transfer learning}
+
+L'idée du \textbf{transfer learning} est de partir d'un réseau déjà entraîné sur une grande tâche (ici ImageNet, 1{,}2 million d'images, 1\,000 classes) et de l'adapter à notre problème. Les premières couches apprennent des détecteurs génériques (bords, textures, couleurs) qui se transfèrent directement à presque n'importe quelle tâche de vision par ordinateur.
+
+On utilise \textbf{ResNet18} \cite{he2016deep}, un réseau à 11 millions de paramètres basé sur des blocs résiduels (connexions \textit{skip}) qui résolvent le problème du gradient qui disparaît dans les réseaux profonds.
+
+\subsubsection{Stratégie de fine-tuning en deux phases}
+
+\textbf{Phase 1 --- Feature extraction (5 époques)} : on gèle tous les paramètres du backbone et on entraîne uniquement la dernière couche FC (remplacée par \texttt{Linear(512$\to$3)}). Les features ImageNet sont conservées, seule la tête de classification est adaptée. Paramètres entraînables : 1\,539.
+
+\textbf{Phase 2 --- Fine-tuning complet (15 époques max)} : on dégèle l'ensemble du réseau et on continue avec un taux d'apprentissage \textbf{dix fois plus faible} ($10^{-4}$ au lieu de $10^{-3}$). Ce lr réduit permet de micro-ajuster les features pré-apprises sans les écraser --- phénomène appelé \textit{catastrophic forgetting}.
+
+\subsubsection{Résultats}
+
+\begin{table}[H]
+    \centering
+    \begin{tabular}{lc}
+        \toprule
+        \textbf{Ensemble} & \textbf{Accuracy} \\
+        \midrule
+        Train      & 99{,}98\,\% \\
+        Validation & 100{,}00\,\% \\
+        \textbf{Test} & \textbf{99{,}89\,\%} \\
+        \bottomrule
+    \end{tabular}
+    \caption{Performances du ResNet18 fine-tuné sur les trois ensembles.}
+    \label{tab:resnet_results}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{outputs_classification/resnet18_training_curves.png}
+    \caption{Courbes d'entraînement du ResNet18 (Phase 1 + Phase 2 concaténées). La Phase 1 converge rapidement ; la Phase 2 affine progressivement les performances jusqu'à atteindre 100\,\% en validation.}
+    \label{fig:resnet_curves}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.6\textwidth]{outputs_classification/resnet18_confusion_matrix.png}
+    \caption{Matrice de confusion du ResNet18. Seulement 1 erreur sur 900 images de test : une tomate classée comme banane.}
+    \label{fig:resnet_cm}
+\end{figure}
+
+Le ResNet18 atteint \textbf{99{,}89\,\%} en test --- une seule erreur sur 900 images. Ce résultat illustre la puissance du transfer learning sur des datasets de taille modérée. La val accuracy à 100\,\% n'est pas du sur-apprentissage, mais une généralisation réelle confirmée par le test set quasi-parfait.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Interprétabilité : Grad-CAM}
+
+\subsubsection{Principe}
+
+\textbf{Grad-CAM} \cite{selvaraju2017gradcam} produit une carte de chaleur indiquant les régions de l'image les plus influentes dans la décision du réseau. Pour chaque filtre $k$, on calcule son importance $\alpha_k$ comme la moyenne spatiale des gradients du score de la classe prédite par rapport aux feature maps de la dernière couche convolutive (layer4, taille 7$\times$7$\times$512), puis :
+
+\begin{equation}
+    L^{\text{Grad-CAM}} = \text{ReLU}\!\left(\sum_k \alpha_k \cdot F_k\right)
+    \label{eq:gradcam}
+\end{equation}
+
+La carte résultante (7$\times$7) est redimensionnée à 224$\times$224 et superposée à l'image originale.
+
+\subsubsection{Résultats}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{outputs_classification/gradcam_test_images.png}
+    \caption{Grad-CAM appliqué au ResNet18. Pour chaque image : original (gauche) et heatmap superposée (droite). Rouge/jaune = régions très discriminantes, bleu = régions ignorées.}
+    \label{fig:gradcam}
+\end{figure}
+
+L'analyse des cartes Grad-CAM révèle des comportements cohérents et interprétables :
+\begin{itemize}
+    \item Sur les \textbf{bananes} : le réseau se concentre sur la courbure caractéristique et les extrémités.
+    \item Sur les \textbf{tomates} : l'activation se concentre au centre du fruit, sur la forme ronde et la couleur rouge uniforme.
+    \item Sur les \textbf{fraises} : le réseau regarde les akènes (petits grains en surface) et le calice vert --- des détails texturaux qui distinguent la fraise de la tomate.
+\end{itemize}
+
+Ces observations confirment que le réseau n'utilise pas d'artefacts parasites (arrière-plan, étiquette) mais bien les caractéristiques visuelles réelles des fruits.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Synthèse de la Partie I}
+
+\begin{table}[H]
+    \centering
+    \begin{tabular}{lcccc}
+        \toprule
+        \textbf{Modèle} & \textbf{Train} & \textbf{Val} & \textbf{Test} & \textbf{Paramètres} \\
+        \midrule
+        Random Forest (pixels 32$\times$32) & 97{,}36\,\% & 97{,}56\,\% & 96{,}89\,\% & --- \\
+        CNN Simple (from scratch)           & 94{,}90\,\% & 96{,}22\,\% & 94{,}11\,\% & $\approx$26\,M \\
+        ResNet18 Fine-tuning                & 99{,}98\,\% & 100{,}00\,\% & \textbf{99{,}89\,\%} & 11\,M \\
+        \bottomrule
+    \end{tabular}
+    \caption{Comparaison des trois modèles de classification de fruits.}
+    \label{tab:synthese_p1}
+\end{table}
+
+Le Random Forest surprend par sa solidité : sans aucune connaissance a priori sur la structure spatiale des images, il obtient de meilleures performances que le CNN from scratch. Le CNN est le moins performant : apprendre des features discriminantes depuis zéro nécessite en général plus de données. Le ResNet18 domine largement grâce au transfer learning : le gain de +5{,}8 points par rapport au CNN from scratch illustre parfaitement l'intérêt des features pré-apprises.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Partie II --- Détection de Maturité des Bananes}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\subsection{Motivation et construction du dataset}
+
+\subsubsection{De la classification à la détection de maturité}
+
+Les résultats de la Partie I ont montré que distinguer une banane d'une fraise ou d'une tomate est un problème relativement simple. Une question naturellement plus intéressante --- et plus utile en pratique --- est : \textbf{est-ce que cette banane est encore fraîche, ou est-elle abîmée ?}
+
+Ce problème présente plusieurs difficultés supplémentaires. Contrairement à la distinction banane/fraise/tomate (formes et couleurs très différentes), la frontière entre une banane fraîche et une banane abîmée est continue et ambiguë.
+
+\subsubsection{Construction du dataset}
+
+Le dataset de fraîcheur a été construit par agrégation de deux sources :
+\begin{itemize}
+    \item \textbf{Dataset primaire} : 2\,000 images (1\,000 fraîches + 1\,000 abîmées) issues du même dataset public que la Partie I, déjà labellisées.
+    \item \textbf{Scraping web} : 92 images supplémentaires téléchargées via Bing Image Search, vérifiées manuellement avant intégration.
+\end{itemize}
+
+\begin{table}[H]
+    \centering
+    \begin{tabular}{lccc}
+        \toprule
+        \textbf{Classe} & \textbf{Dataset primaire} & \textbf{Scrapées} & \textbf{Total} \\
+        \midrule
+        Fraîche & 1\,000 & 45 & \textbf{1\,045} \\
+        Abîmée  & 1\,000 & 47 & \textbf{1\,047} \\
+        \textbf{Total} & \textbf{2\,000} & \textbf{92} & \textbf{2\,092} \\
+        \bottomrule
+    \end{tabular}
+    \caption{Composition du dataset de détection de maturité.}
+    \label{tab:freshness_dataset}
+\end{table}
+
+Le dataset est quasi-parfaitement équilibré (50{,}1\,\% / 49{,}9\,\%).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\textwidth]{outputs_freshness/rapport_fig5_dataset.png}
+    \caption{Répartition des images par classe et par ensemble (train/val/test). Le découpage 70/15/15 est stratifié.}
+    \label{fig:freshness_dataset}
+\end{figure}
+
+\subsubsection{Exploration visuelle}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{outputs_freshness/rapport_fig1_exemples.png}
+    \caption{Cinq exemples par classe. Les bananes abîmées présentent des taches brunes à noires, une texture plus froissée et une couleur globalement plus sombre.}
+    \label{fig:freshness_exemples}
+\end{figure}
+
+Le split utilisé est \textbf{70\,\% / 15\,\% / 15\,\%} (train / validation / test), stratifié : 1\,464 images d'entraînement, 314 de validation et 314 de test. Pour le VAE spécifiquement, le train set se réduit aux \textbf{731 images fraîches du split d'entraînement} uniquement --- le VAE étant un détecteur d'anomalies, il est entraîné exclusivement sur des bananes fraîches et ne voit jamais d'image abîmée durant l'apprentissage (voir section~\ref{sec:vae}).
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Approche 1 : Random Forest avec features artisanales}
+
+\subsubsection{Extraction de features}
+
+Plutôt que d'utiliser les pixels bruts, on extrait des \textbf{features artisanales} conçues pour capturer les signaux visuels pertinents. Chaque image est transformée en un vecteur de \textbf{1\,786 dimensions} combinant trois descripteurs :
+
+\textbf{Histogramme HSV (96 dimensions)} --- L'espace colorimétrique HSV est particulièrement adapté car il sépare la teinte de la luminosité. Un histogramme de 32 bins par canal est calculé. Le canal Hue est le plus discriminant : les bananes fraîches sont concentrées autour de $H \approx 30$ (jaune), les abîmées vers $H \approx 0$--15 (brun). Un histogramme RGB complémentaire (96 dimensions) est également ajouté.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.75\textwidth]{outputs_freshness/rapport_fig2_hsv.png}
+    \caption{Distribution du canal Hue pour 200 images de chaque classe. Le pic jaune des bananes fraîches ($H \approx 20$--40) est clairement séparé de la distribution étalée des bananes abîmées.}
+    \label{fig:hsv}
+\end{figure}
+
+\textbf{HOG --- Histogram of Oriented Gradients ($\approx$1\,568 dimensions)} --- Ce descripteur capture la texture et les contours en calculant l'histogramme des orientations des gradients locaux sur une grille de cellules 8$\times$8.
+
+\textbf{LBP --- Local Binary Patterns (26 dimensions)} --- Encode la texture locale en comparant chaque pixel à ses voisins. Particulièrement sensible aux taches et motifs de surface.
+
+\subsubsection{Importance des features}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\textwidth]{outputs_freshness/rapport_fig3_feature_importance.png}
+    \caption{Importance totale (somme des Gini) par groupe de features. La couleur (HSV) domine largement, confirmant l'intuition initiale.}
+    \label{fig:feature_importance}
+\end{figure}
+
+\subsubsection{Résultats}
+
+\begin{table}[H]
+    \centering
+    \begin{tabular}{lc}
+        \toprule
+        \textbf{Métrique} & \textbf{Valeur} \\
+        \midrule
+        Accuracy  & \textbf{98{,}73\,\%} \\
+        Precision & 97{,}52\,\% \\
+        Recall    & \textbf{100{,}00\,\%} \\
+        F1-score  & 98{,}74\,\% \\
+        AUC-ROC   & \textbf{0{,}9997} \\
+        \bottomrule
+    \end{tabular}
+    \caption{Performances du Random Forest (features artisanales) sur le test set.}
+    \label{tab:rf_freshness}
+\end{table}
+
+Un \textbf{Recall de 100\,\%} signifie qu'aucune banane abîmée n'a été manquée --- propriété essentielle dans un contexte de contrôle qualité alimentaire. L'AUC de 0{,}9997 confirme une quasi-séparabilité parfaite. La maturité d'une banane est quasi-intégralement encodée dans sa couleur.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Approche 2 : VAE comme détecteur d'anomalies}
+\label{sec:vae}
+
+\subsubsection{Motivation : l'apprentissage non supervisé}
+
+Face à un Random Forest déjà à 98{,}7\,\%, la valeur ajoutée du Deep Learning réside dans un \textbf{paradigme d'apprentissage radicalement différent}. Dans un contexte industriel réel, il est souvent difficile de constituer un dataset d'images abîmées : les défauts sont rares, peu standardisés, et coûteux à étiqueter. Le \textbf{VAE} répond à cette contrainte en apprenant uniquement sur des bananes fraîches et en détectant les bananes abîmées comme des anomalies.
+
+\subsubsection{Rappel théorique}
+
+Un VAE \cite{kingma2013vae} apprend une distribution probabiliste sur les données en compressant les images dans un espace latent gaussien, puis en les reconstruisant. La fonction de coût est l'\textbf{Evidence Lower Bound (ELBO)} :
+
+\begin{equation}
+    \mathcal{L}_{\text{ELBO}} = \underbrace{\mathbb{E}_{q_\phi(z|x)}\!\left[\log p_\theta(x|z)\right]}_{\text{reconstruction (MSE)}} - \underbrace{\beta \cdot D_{\mathrm{KL}}\!\left(q_\phi(z|x) \,\|\, \mathcal{N}(0, I)\right)}_{\text{régularisation}}
+    \label{eq:elbo}
+\end{equation}
+
+Le \textbf{terme de reconstruction} force le modèle à reproduire fidèlement l'image d'entrée. Le \textbf{terme KL} force la distribution latente à rester proche d'une gaussienne standard, empêchant le modèle de simplement mémoriser les exemples.
+
+La \textbf{reparameterization trick} ($z = \mu + \varepsilon \cdot \sigma$, $\varepsilon \sim \mathcal{N}(0,1)$) est la clé technique qui rend possible la rétropropagation à travers une opération d'échantillonnage stochastique.
+
+\subsubsection{Architecture}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.75\textwidth]{outputs_freshness/rapport_fig4_vae_architecture.png}
+    \caption{Architecture du VAE. L'encodeur convolutif compresse l'image 64$\times$64 vers un espace latent de 128 dimensions ; le décodeur reconstruit l'image pixel par pixel.}
+    \label{fig:vae_arch}
+\end{figure}
+
+Les images sont traitées à \textbf{64$\times$64 pixels}. L'\textbf{encodeur} : quatre blocs Conv2d(stride=2) + LeakyReLU compressent progressivement l'image (64$\to$32$\to$16$\to$8$\to$4), suivis de deux couches FC qui produisent $\mu \in \mathbb{R}^{128}$ et $\log \sigma^2 \in \mathbb{R}^{128}$. Le \textbf{décodeur} est symétrique, avec des couches ConvTranspose2d(stride=2) + ReLU. La couche finale utilise une \textbf{Sigmoid} pour forcer les sorties dans $[0,1]$.
+
+\subsubsection{Protocole d'entraînement}
+
+Le VAE est entraîné \textbf{uniquement sur les 731 images fraîches du split d'entraînement}. Utiliser toutes les 1\,045 images fraîches disponibles constituerait une fuite de données (\textit{data leakage}), car certaines images du test set auraient influencé l'entraînement.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\textwidth]{outputs_freshness/vae_loss.png}
+    \caption{Évolution de la loss ELBO durant l'entraînement. La décroissance régulière de $\approx$439 à $\approx$95 par image confirme la convergence stable du modèle.}
+    \label{fig:vae_loss}
+\end{figure}
+
+\subsubsection{Détection d'anomalies}
+
+Une fois entraîné, le VAE est utilisé comme \textbf{détecteur} : pour chaque image du test set, on calcule l'erreur de reconstruction MSE. L'hypothèse est que :
+\begin{itemize}
+    \item Une \textbf{banane fraîche} $\to$ faible erreur : le VAE l'a apprise, il la reconstruit bien.
+    \item Une \textbf{banane abîmée} $\to$ forte erreur : sa distribution est hors du domaine appris.
+\end{itemize}
+
+Un \textbf{seuil optimal} est déterminé via le critère de Youden (maximisation de TPR $-$ FPR) sur la courbe ROC, sur les données de validation uniquement.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.75\textwidth]{outputs_freshness/vae_reconstruction_errors.png}
+    \caption{Distribution des erreurs MSE sur le test set. Les deux classes se séparent raisonnablement bien, même si un chevauchement subsiste. La ligne pointillée indique le seuil optimal.}
+    \label{fig:vae_errors}
+\end{figure}
+
+\subsubsection{Résultats}
+
+\begin{table}[H]
+    \centering
+    \begin{tabular}{lc}
+        \toprule
+        \textbf{Métrique} & \textbf{Valeur} \\
+        \midrule
+        Accuracy  & 86{,}94\,\% \\
+        Precision & 84{,}52\,\% \\
+        Recall    & 90{,}45\,\% \\
+        F1-score  & 87{,}38\,\% \\
+        AUC-ROC   & 0{,}8859 \\
+        \bottomrule
+    \end{tabular}
+    \caption{Performances du VAE comme détecteur d'anomalies sur le test set.}
+    \label{tab:vae_results}
+\end{table}
+
+Le modèle atteint \textbf{90{,}45\,\% de Recall}, ce qui signifie qu'il détecte 9 bananes abîmées sur 10 sans jamais en avoir vu une seule à l'entraînement. Les erreurs restantes s'expliquent par des cas limites : bananes fraîches à la couleur atypique, ou bananes abîmées dont la dégradation est encore peu visible.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Synthèse de la Partie II}
+
+\begin{table}[H]
+    \centering
+    \begin{tabular}{lcccc}
+        \toprule
+        \textbf{Modèle} & \textbf{Accuracy} & \textbf{Recall} & \textbf{AUC} & \textbf{Supervision} \\
+        \midrule
+        Random Forest (HSV+HOG+LBP) & \textbf{98{,}73\,\%} & \textbf{100{,}00\,\%} & \textbf{0{,}9997} & Supervisé \\
+        VAE (détecteur d'anomalies) & 86{,}94\,\% & 90{,}45\,\% & 0{,}8859 & Non supervisé \\
+        \bottomrule
+    \end{tabular}
+    \caption{Comparaison des deux approches de détection de maturité.}
+    \label{tab:synthese_p2}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\textwidth]{outputs_freshness/roc_curves.png}
+    \caption{Courbes ROC comparatives. Le Random Forest (AUC $\approx$ 1{,}0) est quasi-parfait ; le VAE (AUC $\approx$ 0{,}89) reste très performant pour un modèle n'ayant jamais vu d'image abîmée.}
+    \label{fig:roc}
+\end{figure}
+
+Les deux approches ne sont \textbf{pas en compétition directe} --- elles répondent à des contraintes opérationnelles différentes. Le \textbf{Random Forest} est le choix évident lorsqu'on dispose d'images étiquetées des deux classes : précis, rapide, interprétable. Le \textbf{VAE} est pertinent lorsque les images de la classe négative sont rares ou difficiles à étiqueter. La baisse de performance du VAE ($\approx$12 points) est le prix de l'absence de supervision, un compromis souvent acceptable en conditions réelles.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Bilan général et discussion}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\subsection{Récapitulatif des résultats}
+
+\begin{table}[H]
+    \centering
+    \begin{tabular}{lcc}
+        \toprule
+        \multicolumn{3}{c}{\textbf{Partie I --- Classification de fruits}} \\
+        \midrule
+        \textbf{Modèle} & \textbf{Test Accuracy} & \textbf{Remarque} \\
+        \midrule
+        Random Forest  & 96{,}89\,\% & Solide baseline, pixels bruts 32$\times$32 \\
+        CNN Simple     & 94{,}11\,\% & Légèrement sous-performant (peu de données) \\
+        ResNet18       & \textbf{99{,}89\,\%} & Quasi-parfait grâce au transfer learning \\
+        \bottomrule
+    \end{tabular}
+    \vspace{0.5em}
+
+    \begin{tabular}{lcc}
+        \toprule
+        \multicolumn{3}{c}{\textbf{Partie II --- Détection de maturité}} \\
+        \midrule
+        \textbf{Modèle} & \textbf{Test Accuracy} & \textbf{AUC} \\
+        \midrule
+        Random Forest (features) & \textbf{98{,}73\,\%} & 0{,}9997 \\
+        VAE (anomalie)           & 86{,}94\,\%          & 0{,}8859 \\
+        \bottomrule
+    \end{tabular}
+    \caption{Récapitulatif de tous les résultats du projet.}
+    \label{tab:recap}
+\end{table}
+
+\subsection{Points saillants}
+
+\textbf{Le transfer learning change la donne.} Le ResNet18 obtient 99{,}89\,\% là où notre CNN from scratch plafonne à 94\,\%. Sur un dataset de 4\,200 images, disposer de features pré-apprises sur 1{,}2 million d'images fait une différence considérable.
+
+\textbf{La couleur est un signal très puissant pour les fruits.} Dans les deux parties, les modèles basés sur la couleur dominent. La Grad-CAM le confirme visuellement : le réseau regarde bien les zones colorées caractéristiques de chaque fruit.
+
+\textbf{La construction du dataset est aussi importante que le modèle.} Le travail de scraping et de curation manuelle a représenté une part non négligeable de l'effort total.
+
+\textbf{Le VAE apporte une vraie valeur ajoutée conceptuelle.} Même avec des performances inférieures au Random Forest, le VAE illustre un paradigme radicalement différent : il apprend ce qu'est une banane fraîche plutôt que d'apprendre la frontière entre fraîche et abîmée.
+
+\subsection{Difficultés rencontrées}
+
+\textbf{Fuite de données (data leakage) dans le VAE.} Une première version du code entraînait le VAE sur la totalité des images fraîches disponibles, y compris celles du val/test. Ce biais a été corrigé.
+
+\textbf{Compatibilité Windows.} Plusieurs incompatibilités ont été rencontrées : \texttt{num\_workers > 0} dans les DataLoaders provoque des crashes multiprocessing sur Windows ; les caractères Unicode dans les prints causaient des erreurs d'encodage (cp1252) ; certaines API PyTorch ont changé de signature en v2.x.
+
+\textbf{Qualité du scraping.} Les images téléchargées via Bing contenaient des éléments non pertinents (illustrations, dessins). Une vérification manuelle systématique a été nécessaire.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Conclusion}
+% ─────────────────────────────────────────────────────────────────────────────
+
+Ce projet a permis de construire une pipeline complète de vision par ordinateur sur des images de fruits, en comparant rigoureusement plusieurs approches de complexité croissante.
+
+En classification multi-classes (Partie I), le \textbf{ResNet18 fine-tuné} s'est imposé comme la meilleure approche avec 99{,}89\,\% d'accuracy, illustrant l'efficacité du transfer learning sur des datasets de taille modérée. La Grad-CAM a permis de valider que le réseau utilise bien des critères visuels pertinents.
+
+En détection de maturité (Partie II), le \textbf{Random Forest avec features HSV/HOG/LBP} atteint des performances quasi-parfaites (98{,}73\,\%, Recall = 100\,\%), confirmant que la couleur est le signal dominant. Le \textbf{VAE comme détecteur d'anomalies} apporte une contribution originale : avec 86{,}94\,\% d'accuracy sans jamais avoir vu d'image abîmée à l'entraînement, il démontre le potentiel de l'apprentissage non supervisé pour des problèmes de contrôle qualité industriel.
+
+Ce projet illustre un principe fondamental : le meilleur modèle dépend autant des contraintes opérationnelles (données disponibles, interprétabilité, coût d'annotation) que des performances brutes.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\bibliographystyle{plain}
+\begin{thebibliography}{9}
+
+\bibitem{he2016deep}
+He, K., Zhang, X., Ren, S., \& Sun, J. (2016).
+\newblock Deep Residual Learning for Image Recognition.
+\newblock \textit{CVPR 2016}.
+
+\bibitem{kingma2013vae}
+Kingma, D.P., \& Welling, M. (2013).
+\newblock Auto-Encoding Variational Bayes.
+\newblock \textit{ICLR 2014}.
+
+\bibitem{selvaraju2017gradcam}
+Selvaraju, R.R., Cogswell, M., Das, A., et al. (2017).
+\newblock Grad-CAM: Visual Explanations from Deep Networks via Gradient-based Localization.
+\newblock \textit{ICCV 2017}.
+
+\bibitem{breiman2001}
+Breiman, L. (2001).
+\newblock Random Forests.
+\newblock \textit{Machine Learning}, 45(1), 5--32.
+
+\end{thebibliography}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\appendix
+\section{Hyperparamètres}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\begin{table}[H]
+    \centering
+    \begin{tabular}{lcccc}
+        \toprule
+        \textbf{Paramètre} & \textbf{P.I CNN} & \textbf{P.I ResNet} & \textbf{P.II RF} & \textbf{P.II VAE} \\
+        \midrule
+        Image size     & 224$\times$224 & 224$\times$224 & 224$\times$224 & 64$\times$64 \\
+        Batch size     & 32 & 32 & --- & 32 \\
+        Optimiseur     & Adam & Adam & --- & Adam \\
+        Learning rate  & $10^{-3}$ & $10^{-3}$ / $10^{-4}$ & --- & $10^{-3}$ \\
+        Epochs max     & 20 & 5 + 15 & --- & 50 \\
+        Early stopping & patience=5 & patience=5 & --- & --- \\
+        Régularisation & Dropout(0{,}5) & --- & --- & $\beta=1$ \\
+        Latent dim     & --- & --- & --- & 128 \\
+        \bottomrule
+    \end{tabular}
+    \caption{Récapitulatif des hyperparamètres.}
+    \label{tab:hyperparams}
+\end{table}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Environnement technique}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\begin{itemize}
+    \item Python 3.11, PyTorch 2.x, torchvision
+    \item scikit-learn, scikit-image, OpenCV (cv2)
+    \item Entraînement sur CPU (Windows 11)
+    \item Librairies de visualisation : matplotlib, seaborn
+\end{itemize}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Grad-CAM : note technique}
+% ─────────────────────────────────────────────────────────────────────────────
+
+Grad-CAM est implémenté via les hooks PyTorch (\texttt{register\_forward\_hook} et \texttt{register\_full\_backward\_hook}) sur \texttt{layer4} de ResNet18. La couche cible produit des feature maps de taille 7$\times$7$\times$512, interpolées bilinéairement à 224$\times$224 pour la visualisation. La ReLU finale ne conserve que les activations qui contribuent positivement au score de la classe cible, éliminant les régions qui inhibent la décision.
+
+Grad-CAM est exécuté en mode \texttt{model.eval()} avec gradients activés uniquement pour la passe backward, sur CPU.
+
+\end{document}
